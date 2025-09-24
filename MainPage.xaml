@@ -1,0 +1,70 @@
+﻿<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="DcsCockpitLinkServer.MainPage"
+             Shell.NavBarIsVisible="False">
+
+    <ContentPage.Resources>
+        <Style TargetType="Label">
+            <Setter Property="Margin" Value="0, 10, 0, 0"></Setter>
+        </Style>
+        <Style TargetType="Entry">
+            <Setter Property="HeightRequest" Value="36"></Setter>
+        </Style>
+    </ContentPage.Resources>
+    
+    <ScrollView>
+        <VerticalStackLayout
+            Padding="30,0"
+            Spacing="25">
+            
+            <Image
+                Source="main_01.jpeg"
+                HeightRequest="300"
+                Aspect="AspectFit"
+                SemanticProperties.Description="DCS Cockpit Link Server" />
+
+            <Grid RowDefinitions="40, 40, 40, 200" ColumnDefinitions="2*, 2*, 2*, 2*">
+                <Label Grid.Row="0" Grid.Column="1"  Text="Server IP:" VerticalOptions="Center"/>
+                <Entry Grid.Row="0" Grid.Column="2" Placeholder="...server Ip..." Text="{Binding IpAddress}" IsEnabled="False"/>
+
+                <Label Grid.Row="1" Grid.Column="1"  Text="Port:"  VerticalOptions="Center"/>
+                <Entry Grid.Row="1" Grid.Column="2" Placeholder="...port..." Text="{Binding Port}" IsEnabled="False"/>
+
+                <Label Grid.Row="2" Grid.Column="1"  Text="Server status:"  VerticalOptions="Center"/>
+                <Entry Grid.Row="2" Grid.Column="2" Placeholder="...status..." Text="{Binding ServerStatus}" IsEnabled="False"/>
+
+                <CollectionView ItemsSource="{Binding Logs}" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="4">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="0.5"/>
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate>
+                            <Label Text="{Binding .}"
+                               FontSize="12"
+                               VerticalTextAlignment="Center"
+                               Padding="6"
+                               TextColor="Black"/>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+            </Grid>
+
+            <Button
+                x:Name="Start"
+                Text="Start server"
+                WidthRequest="200"
+                Clicked="OnStartClicked"
+                HorizontalOptions="Fill"
+                IsEnabled="{Binding IsNotRunning}"/>
+
+            <Button
+                x:Name="Stop"
+                Text="Server stop"
+                WidthRequest="200"
+                Clicked="OnStopClicked"
+                HorizontalOptions="Fill"
+                IsEnabled="{Binding IsRunning}"/>
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>
