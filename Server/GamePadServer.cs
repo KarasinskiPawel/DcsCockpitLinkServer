@@ -14,7 +14,7 @@ namespace DcsCockpitLinkServer.Server
         static IDualShock4Controller _ds4;
         private MainPageVM _vm;
 
-        private readonly HttpListener _listener;
+        private HttpListener _listener;
         private readonly CancellationTokenSource _cts = new();
 
         private readonly TaskCompletionSource<bool> _shutdownSignal = new();
@@ -33,8 +33,11 @@ namespace DcsCockpitLinkServer.Server
 
             string url = $"http://{_vm.IpAddress}:{_vm.Port}/ws/";
 
-            _ds4 = new ViGEmClient().CreateDualShock4Controller();
+            _ds4 = new ViGEmClient().CreateDualShock4Controller(0001, 0001);
             _ds4.Connect();
+
+            if(_listener is null || !_listener.IsListening)
+                _listener = new HttpListener();
 
             _listener.Prefixes.Add(url);
             _listener.Start();
@@ -140,26 +143,59 @@ namespace DcsCockpitLinkServer.Server
         {
             byte[] buffer = new byte[1024];
 
-            while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+            try
             {
-                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+                {
+                    var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
 
-                if (result.MessageType == WebSocketMessageType.Text)
-                {
-                    string msg = Encoding.UTF8.GetString(buffer, 0, result.Count);
-                    _vm.AddLog($"RX: {msg}");
-                    ProcessMessage(msg);
+                    if (result.MessageType == WebSocketMessageType.Text)
+                    {
+                        string msg = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                        _vm.AddLog($"RX: {msg}");
+                        ProcessMessage(msg);
+                    }
+                    else if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
+                        _vm.AddLog("Telefon rozłączony.");
+                    }
                 }
-                else if (result.MessageType == WebSocketMessageType.Close)
+            }
+            catch(WebSocketException ex)
+            {
+                _vm.AddLog(ex.Message);
+            }
+            catch (OperationCanceledException ex)
+            {
+                _vm.AddLog(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                await StopAsync();
+                _vm.AddLog($"Błąd połączenia: {ex.Message}");
+            }
+            finally
+            {
+                if (socket.State != WebSocketState.Closed && socket.State != WebSocketState.Aborted)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
-                    _vm.AddLog("Telefon rozłączony.");
+                    try
+                    {
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Server closing", CancellationToken.None);
+                    }
+                    catch { /* ignoruj jeśli już zamknięty */ }
                 }
+
+                socket.Dispose();
+                _vm.IsRunning = false;
+                _vm.AddLog("🔴 Client disconnected and cleaned up.");
             }
         }
 
         private void ProcessMessage(string json)
         {
+            bool buttonState = false;
+
             try
             {
                 using var doc = JsonDocument.Parse(json);
@@ -168,14 +204,18 @@ namespace DcsCockpitLinkServer.Server
                 if (root.TryGetProperty("button", out var buttonProp))
                 {
                     string button = buttonProp.GetString() ?? "";
-                    string state = root.GetProperty("state").GetString() ?? "up";
+                    string state = root.GetProperty("state").GetString() ?? "UP";
 
-                    bool pressed = state.Equals("down", StringComparison.OrdinalIgnoreCase);
+                    if (state.Equals("DOWN", StringComparison.OrdinalIgnoreCase))
+                        buttonState = true;
+
+                    if (state.Equals("UP", StringComparison.OrdinalIgnoreCase))
+                        buttonState = false;
 
                     if (ButtonMap.TryGetValue(button, out var btn))
                     {
-                        _ds4.SetButtonState(btn, pressed);
-                        _vm.AddLog($"Button {button} = {(pressed ? "DOWN" : "UP")}");
+                        _ds4.SetButtonState(btn, buttonState);
+                        _vm.AddLog($"Button {button} = {(buttonState ? "DOWN" : "UP")}");
                     }
                     else
                     {
@@ -185,16 +225,18 @@ namespace DcsCockpitLinkServer.Server
                 else if (root.TryGetProperty("axis", out var axisProp))
                 {
                     string axis = axisProp.GetString() ?? "";
-                    byte value = root.GetProperty("value").GetByte();
+                    float value = root.GetProperty("value").GetSingle();
+
+                    byte convertedValue = (byte)((value + 1f) * 127.5f);
 
                     if (AxisMap.TryGetValue(axis, out var ax))
                     {
-                        _ds4.SetAxisValue(ax, value);
+                        _ds4.SetAxisValue(ax, convertedValue);
                         _vm.AddLog($"Axis {axis} = {value}");
                     }
                     else
                     {
-                        _vm.AddLog($"Nieznana oś: {axis}");
+                        _vm.AddLog($"Nieznana oś: {convertedValue}");
                     }
                 }
             }
@@ -238,7 +280,7 @@ namespace DcsCockpitLinkServer.Server
             { "L3", DualShock4Button.ThumbLeft },
             { "R3", DualShock4Button.ThumbRight },
             { "Share", DualShock4Button.Share },
-            { "Options", DualShock4Button.Options }
+            { "Options", DualShock4Button.Options },
         };
 
         static readonly Dictionary<string, DualShock4Axis> AxisMap = new(StringComparer.OrdinalIgnoreCase)
