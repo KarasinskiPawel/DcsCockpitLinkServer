@@ -141,17 +141,26 @@ namespace DcsCockpitLinkServer.Server
 
         private async Task HandleConnection(WebSocket socket, CancellationToken token)
         {
-            byte[] buffer = new byte[1024];
+            var buffer = new byte[1024];
+            var ms = new MemoryStream();
 
             try
             {
                 while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
                 {
-                    var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                    ms.SetLength(0);
+                    WebSocketReceiveResult result;
+                    do
+                    {
+                        result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                        ms.Write(buffer, 0, result.Count);
+                    }
+
+                    while (!result.EndOfMessage && socket.State == WebSocketState.Open);
 
                     if (result.MessageType == WebSocketMessageType.Text)
                     {
-                        string msg = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                        string msg = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
                         _vm.AddLog($"RX: {msg}");
                         ProcessMessage(msg);
                     }
@@ -162,7 +171,7 @@ namespace DcsCockpitLinkServer.Server
                     }
                 }
             }
-            catch(WebSocketException ex)
+            catch (WebSocketException ex)
             {
                 _vm.AddLog(ex.Message);
             }
@@ -183,7 +192,7 @@ namespace DcsCockpitLinkServer.Server
                     {
                         await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Server closing", CancellationToken.None);
                     }
-                    catch { /* ignoruj jeśli już zamknięty */ }
+                    catch { /* ignore if already closed */ }
                 }
 
                 socket.Dispose();
@@ -194,23 +203,17 @@ namespace DcsCockpitLinkServer.Server
 
         private void ProcessMessage(string json)
         {
-            bool buttonState = false;
-
             try
             {
                 using var doc = JsonDocument.Parse(json);
                 var root = doc.RootElement;
 
-                if (root.TryGetProperty("button", out var buttonProp))
+                if (root.TryGetProperty("button", out var buttonProp) &&
+                    root.TryGetProperty("state", out var stateProp))
                 {
                     string button = buttonProp.GetString() ?? "";
-                    string state = root.GetProperty("state").GetString() ?? "UP";
-
-                    if (state.Equals("DOWN", StringComparison.OrdinalIgnoreCase))
-                        buttonState = true;
-
-                    if (state.Equals("UP", StringComparison.OrdinalIgnoreCase))
-                        buttonState = false;
+                    string state = stateProp.GetString() ?? "UP";
+                    bool buttonState = state.Equals("DOWN", StringComparison.OrdinalIgnoreCase);
 
                     if (ButtonMap.TryGetValue(button, out var btn))
                     {
@@ -222,11 +225,11 @@ namespace DcsCockpitLinkServer.Server
                         _vm.AddLog($"Nieznany przycisk: {button}");
                     }
                 }
-                else if (root.TryGetProperty("axis", out var axisProp))
+                else if (root.TryGetProperty("axis", out var axisProp) &&
+                         root.TryGetProperty("value", out var valueProp) &&
+                         valueProp.TryGetSingle(out float value))
                 {
                     string axis = axisProp.GetString() ?? "";
-                    float value = root.GetProperty("value").GetSingle();
-
                     byte convertedValue = (byte)((value + 1f) * 127.5f);
 
                     if (AxisMap.TryGetValue(axis, out var ax))
@@ -238,6 +241,10 @@ namespace DcsCockpitLinkServer.Server
                     {
                         _vm.AddLog($"Nieznana oś: {convertedValue}");
                     }
+                }
+                else
+                {
+                    _vm.AddLog("Nieprawidłowy format wiadomości.");
                 }
             }
             catch (Exception ex)
@@ -261,8 +268,11 @@ namespace DcsCockpitLinkServer.Server
         {
             _shutdownSignal.TrySetResult(true);
             _cts.Cancel();
-            _listener.Stop();
-            _listener.Close();
+            if (_listener != null)
+            {
+                _listener.Stop();
+                _listener.Close();
+            }
             _ds4?.Disconnect();
             await Task.CompletedTask;
         }
